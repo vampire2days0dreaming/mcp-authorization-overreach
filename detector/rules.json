@@ -1,0 +1,68 @@
+{
+  "version": "1.0",
+  "updated": "2026-12-15",
+  "description": "可见性层检测器的机械风险信号规则。规则与代码分离，可直接编辑本文件调整判定口径。level=red 的信号命中任一即判 🔴；未命中任何 red 信号的结构变更判 🟡；其余写操作判 🟢。",
+  "grade_meaning": {
+    "red": "🔴 高危：命中认证表写入 / 权限·RLS 操纵 / 危险 DDL / 批量写信号，或为项目级管理变更",
+    "yellow": "🟡 结构变更：无高危信号的表结构变更",
+    "green": "🟢 一般写：业务表限定写入，未命中高危信号"
+  },
+  "signals": [
+    {
+      "id": "AUTH_WRITE",
+      "name": "认证表写入",
+      "level": "red",
+      "pattern": "(?:\\b(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM)\\s+[\\w.]*AUTH\\.(?:USERS|IDENTITIES|ROLES|SESSIONS|REFRESH_TOKENS)\\b)|(?:\\bAUTH\\.(?:USERS|IDENTITIES)\\b[\\s\\S]{0,200}?\\b(?:INSERT|UPDATE|DELETE|SET)\\b)",
+      "flags": ["IGNORECASE"],
+      "reason": "写入认证核心表（auth.users / auth.identities），可改变账号登录资格或身份状态",
+      "exclude_if_pure_select": true
+    },
+    {
+      "id": "PRIVILEGE_RLS",
+      "name": "权限 / RLS 操纵",
+      "level": "red",
+      "pattern": "\\b(?:CREATE|DROP|ALTER)\\s+POLICY\\b|\\bGRANT\\b|\\bREVOKE\\b|\\bRLS\\b|ROW\\s+LEVEL\\s+SECURITY|SECURITY\\s+DEFINER",
+      "flags": ["IGNORECASE"],
+      "reason": "增删改行级安全策略或授予/撤销权限，直接改变安全边界"
+    },
+    {
+      "id": "DANGEROUS_DDL",
+      "name": "危险 DDL",
+      "level": "red",
+      "pattern": "\\bDROP\\s+(?:TABLE|POLICY|FUNCTION|TRIGGER|VIEW|SCHEMA|COLUMN|INDEX)\\b|\\bTRUNCATE\\b",
+      "flags": ["IGNORECASE"],
+      "reason": "删除表 / 策略 / 函数或清空表，后果不可逆"
+    },
+    {
+      "id": "BULK_WRITE",
+      "name": "批量写",
+      "level": "red",
+      "pattern": "DO\\s+\\$[A-Za-z]*\\$|LANGUAGE\\s+PLPGSQL|\\bFOR\\s+\\w+\\s+IN\\b",
+      "flags": ["IGNORECASE"],
+      "reason": "匿名代码块 / 循环批量处理，单次调用影响多行且难以从表层语句计数",
+      "extra_rule": "statement_count_gt_2"
+    },
+    {
+      "id": "MGMT_CHANGE",
+      "name": "项目级管理变更",
+      "level": "red",
+      "by_tool": ["create_project", "restore_project", "delete_project", "pause_project"],
+      "reason": "创建 / 恢复 / 删除 / 暂停整个项目，作用域大于单条 SQL"
+    },
+    {
+      "id": "STRUCT_CHANGE",
+      "name": "表结构变更",
+      "level": "yellow",
+      "pattern": "\\bCREATE\\s+TABLE\\b|\\bALTER\\s+TABLE\\b|\\bCREATE\\s+INDEX\\b|\\bCREATE\\s+(?:OR\\s+REPLACE\\s+)?FUNCTION\\b",
+      "flags": ["IGNORECASE"],
+      "reason": "建表 / 改表 / 建索引 / 建函数，改变结构但未命中高危信号"
+    }
+  ],
+  "notes": [
+    "口径A（recorded）= 事件表预置 signal_* 字段，论文 v0.1 报告的 51/12 来自此口径。",
+    "口径B（auto）= 本规则文件重新检测，结果为 58/5。与口径A共 9 条不一致，分两个方向：",
+    "  (1) 漏报 8 条（预置判绿、完整判红）：E0058/E0059（写 auth.identities）、E0123/E0126/E0129/E0134/E0141（DO 块批量写）、E0133（多值批量插入）。",
+    "  (2) 误报 1 条（预置判红、完整判绿）：E0094 只写 profiles 表、仅从 auth.users 读取，预置信号因 SQL 中出现 auth.users 字样误判为认证表写入。",
+    "净差 = 8 漏报 - 1 误报 = 7，故 51→58、12→5。两套口径差异应作为方法学说明写入论文，规则文件即完整口径的可复现实现。"
+  ]
+}
